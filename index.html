@@ -434,6 +434,307 @@ $('clear').onclick=()=>{
  $('translatedSubtitle').textContent='번역 대기 중';
 };
 </script>
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+
+document.title='AI Visual Interpreter V5';
+document.querySelector('h1').textContent=
+ 'AI Visual Interpreter V5';
+
+const panel=document.createElement('div');
+panel.className='panel';
+
+panel.innerHTML=`
+<strong>V5 AI 입 모양 생성</strong>
+<p id="lipState">번역 음성 대기 중</p>
+
+<canvas id="lipCanvas" width="320" height="180"
+style="width:100%;background:#101827;
+border-radius:12px"></canvas>
+
+<p id="phoneme">발음 대기 중</p>
+
+<button id="lipTest">AI 입 모양 테스트</button>
+<button id="lipStop">테스트 종료</button>
+<button id="switchCamera">전면·후면 전환</button>
+
+<p id="switchStatus"></p>
+
+<small>
+번역문 기반 입 모양 시뮬레이션입니다.
+실제 얼굴 합성은 다음 개발 단계입니다.
+</small>
+`;
+
+const facePanel=$('faceStatus')?.parentElement;
+if(facePanel){
+ facePanel.after(panel);
+}else{
+ document.querySelector('main').appendChild(panel);
+}
+
+const c=$('lipCanvas');
+const ctx=c.getContext('2d');
+
+let timer=null;
+let front=false;
+let cameraBusy=false;
+let animationId=0;
+
+const shapes={
+ A:[34,39],
+ I:[50,12],
+ U:[18,21],
+ E:[40,23],
+ O:[24,32],
+ M:[30,3]
+};
+
+function draw(shape){
+ const s=shapes[shape]||shapes.M;
+ const x=160,y=88;
+
+ ctx.clearRect(0,0,320,180);
+ ctx.fillStyle='#101827';
+ ctx.fillRect(0,0,320,180);
+
+ ctx.fillStyle='#c77982';
+ ctx.beginPath();
+ ctx.ellipse(x,y,s[0],s[1],0,0,Math.PI*2);
+ ctx.fill();
+
+ ctx.fillStyle='#351b25';
+ ctx.beginPath();
+ ctx.ellipse(
+  x,y,
+  Math.max(1,s[0]-7),
+  Math.max(1,s[1]-6),
+  0,0,Math.PI*2
+ );
+ ctx.fill();
+
+ if(s[1]>12){
+  ctx.fillStyle='#fff3e4';
+  ctx.beginPath();
+  ctx.ellipse(
+   x,y-s[1]/2,
+   s[0]*.60,5,0,0,Math.PI*2
+  );
+  ctx.fill();
+ }
+
+ ctx.fillStyle='#a6f0b2';
+ ctx.font='15px system-ui';
+ ctx.fillText('AI MOUTH SIMULATION',15,24);
+
+ ctx.fillStyle='white';
+ ctx.font='24px system-ui';
+ ctx.fillText(shape,278,160);
+
+ $('phoneme').textContent='입 모양: '+shape;
+}
+
+draw('M');
+
+function stopAnimation(){
+ animationId++;
+ clearInterval(timer);
+ timer=null;
+ draw('M');
+ $('lipState').textContent='입 모양 대기 중';
+}
+
+function animate(sequence,duration=180){
+ stopAnimation();
+ let i=0;
+ $('lipState').textContent='AI 입 모양 생성 중';
+
+ timer=setInterval(()=>{
+  if(i>=sequence.length){
+   stopAnimation();
+   return;
+  }
+  draw(sequence[i++]);
+ },duration);
+}
+
+function getShapes(text){
+ const result=[];
+ const korean=[
+ 'A','E','A','E','O','E','O',
+ 'E','O','A','E','I','O','U',
+ 'O','E','I','U','U','I','I'
+ ];
+
+ const kana=[
+ 'あかさたなはまやらわぁゃ',
+ 'いきしちにひみりぃ',
+ 'うくすつぬふむゆるぅゅ',
+ 'えけせてねへめれぇ',
+ 'おこそとのほもよろをぉょ'
+ ];
+
+ for(const raw of text){
+  const code=raw.charCodeAt(0);
+
+  if(code>=44032&&code<=55203){
+   const vowel=Math.floor(
+    (code-44032)%588/28
+   );
+   result.push(korean[vowel]||'M');
+   continue;
+  }
+
+  let ch=raw.normalize('NFD')
+   .replace(/[\u3099\u309A]/g,'');
+
+  if(ch.charCodeAt(0)>=0x30A1&&
+     ch.charCodeAt(0)<=0x30F6){
+   ch=String.fromCharCode(
+    ch.charCodeAt(0)-0x60
+   );
+  }
+
+  const k=kana.findIndex(
+   group=>group.includes(ch)
+  );
+
+  if(k>=0){
+   result.push(['A','I','U','E','O'][k]);
+  }else if(/[aiueo]/i.test(ch)){
+   result.push(ch.toUpperCase());
+  }else if(/[\s.,!?。、「」]/.test(ch)){
+   result.push('M');
+  }else{
+   result.push('M');
+  }
+ }
+
+ return result.length?result:['M'];
+}
+
+$('lipTest').onclick=()=>{
+ animate([
+  'A','I','U','E','O','M',
+  'A','I','U','E','O','M'
+ ],400);
+};
+
+$('lipStop').onclick=stopAnimation;
+
+if(window.speechSynthesis){
+ const synth=window.speechSynthesis;
+ const originalSpeak=synth.speak.bind(synth);
+
+ synth.speak=function(utterance){
+  let localTimer=null;
+  let token=0;
+
+  utterance.addEventListener('start',()=>{
+   stopAnimation();
+   token=animationId;
+
+   const sequence=getShapes(utterance.text);
+   let i=0;
+
+   $('lipState').textContent=
+    '번역 음성 연동 시뮬레이션';
+
+   localTimer=setInterval(()=>{
+    if(token!==animationId){
+     clearInterval(localTimer);
+     return;
+    }
+    draw(sequence[
+     Math.min(i++,sequence.length-1)
+    ]);
+   },170);
+  });
+
+  function finish(){
+   clearInterval(localTimer);
+   if(token===animationId){
+    stopAnimation();
+   }
+  }
+
+  utterance.addEventListener('end',finish);
+  utterance.addEventListener('error',finish);
+
+  originalSpeak(utterance);
+ };
+}
+
+$('switchCamera').onclick=async()=>{
+ if(cameraBusy)return;
+
+ if(typeof rec!=='undefined'&&
+    rec&&rec.state==='recording'){
+  $('switchStatus').textContent=
+   '녹화를 먼저 종료하세요.';
+  return;
+ }
+
+ if(typeof active!=='undefined'&&active){
+  $('switchStatus').textContent=
+   '자동 통역을 먼저 종료하세요.';
+  return;
+ }
+
+ cameraBusy=true;
+ $('switchCamera').disabled=true;
+
+ try{
+  $('faceStop')?.click();
+
+  const video=$('video');
+
+  if(video.srcObject){
+   video.srcObject.getTracks()
+    .forEach(t=>t.stop());
+  }
+
+  $('record').disabled=true;
+
+  const nextFront=!front;
+
+  const newStream=
+   await navigator.mediaDevices.getUserMedia({
+    video:{
+     facingMode:{
+      ideal:nextFront?'user':'environment'
+     }
+    },
+    audio:true
+   });
+
+  stream=newStream;
+  video.srcObject=newStream;
+  front=nextFront;
+
+  $('record').disabled=false;
+
+  $('cameraStatus').textContent=
+   front?'전면 카메라 연결 완료':
+         '후면 카메라 연결 완료';
+
+  $('switchStatus').textContent=
+   '카메라 전환 완료';
+
+  $('faceStart')?.click();
+
+ }catch(e){
+  $('switchStatus').textContent=
+   '카메라 전환 실패: '+e.message;
+ }finally{
+  cameraBusy=false;
+  $('switchCamera').disabled=false;
+ }
+};
+})();
+</script>
+
 </body>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
 
