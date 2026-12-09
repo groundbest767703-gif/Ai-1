@@ -735,6 +735,270 @@ $('switchCamera').onclick=async()=>{
 })();
 </script>
 
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const video=$('video');
+const camera=video.parentElement;
+
+document.title='AI Visual Interpreter V6';
+document.querySelector('h1').textContent=
+ 'AI Visual Interpreter V6';
+
+const overlay=document.createElement('canvas');
+
+overlay.style.cssText=`
+ position:absolute;
+ inset:0;
+ width:100%;
+ height:100%;
+ pointer-events:none;
+ z-index:5;
+`;
+
+camera.appendChild(overlay);
+
+const ctx=overlay.getContext('2d');
+
+const panel=document.createElement('div');
+panel.className='panel';
+
+panel.innerHTML=`
+<strong>V6 실시간 입술 합성</strong>
+<p id="fusionStatus">입술 합성 대기 중</p>
+
+<button id="fusionStart">AI 입술 합성 시작</button>
+<button id="fusionStop">합성 종료</button>
+
+<label>
+입술 합성 크기
+<input id="lipSize" type="range"
+min="70" max="150" value="100">
+</label>
+
+<label>
+합성 투명도
+<input id="lipOpacity" type="range"
+min="30" max="100" value="95">
+</label>
+
+<p><small>
+실험용 그래픽 입술 합성입니다.
+자연스러운 AI 영상 변환은 아직
+구현되지 않았습니다.
+</small></p>
+`;
+
+camera.after(panel);
+
+let running=false;
+let mesh=null;
+let processing=false;
+let generation=0;
+
+const shapes={
+ A:[.85,.60],
+ I:[1.05,.18],
+ U:[.55,.35],
+ E:[.95,.32],
+ O:[.65,.50],
+ M:[.85,.06]
+};
+
+function render(results){
+ if(!running)return;
+
+ const w=video.videoWidth;
+ const h=video.videoHeight;
+ const cw=video.clientWidth;
+ const ch=video.clientHeight;
+
+ if(!w||!h||!cw||!ch)return;
+
+ overlay.width=cw;
+ overlay.height=ch;
+
+ ctx.clearRect(0,0,cw,ch);
+
+ const face=results.multiFaceLandmarks?.[0];
+
+ if(!face){
+  $('fusionStatus').textContent=
+   '얼굴을 찾는 중...';
+  return;
+ }
+
+ const scale=Math.min(cw/w,ch/h);
+ const ox=(cw-w*scale)/2;
+ const oy=(ch-h*scale)/2;
+
+ function point(index){
+  return {
+   x:ox+face[index].x*w*scale,
+   y:oy+face[index].y*h*scale
+  };
+ }
+
+ const left=point(61);
+ const right=point(291);
+ const top=point(0);
+ const bottom=point(17);
+
+ const x=(left.x+right.x)/2;
+ const y=(top.y+bottom.y)/2;
+
+ const width=Math.hypot(
+  right.x-left.x,
+  right.y-left.y
+ );
+
+ const angle=Math.atan2(
+  right.y-left.y,
+  right.x-left.x
+ );
+
+ const shapeText=
+  $('phoneme')?.textContent||'M';
+
+ const shape=
+  shapeText.trim().slice(-1);
+
+ const s=shapes[shape]||shapes.M;
+
+ const size=Number($('lipSize').value)/100;
+ const opacity=
+  Number($('lipOpacity').value)/100;
+
+ const rx=width*.5*s[0]*size;
+ const ry=width*s[1]*.55*size;
+
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.rotate(angle);
+ ctx.globalAlpha=opacity;
+
+ ctx.fillStyle='#b96e76';
+ ctx.beginPath();
+ ctx.ellipse(
+  0,0,rx,Math.max(2,ry),
+  0,0,Math.PI*2
+ );
+ ctx.fill();
+
+ ctx.fillStyle='#361c24';
+ ctx.beginPath();
+ ctx.ellipse(
+  0,0,rx*.78,
+  Math.max(1,ry*.72),
+  0,0,Math.PI*2
+ );
+ ctx.fill();
+
+ if(ry>width*.12){
+  ctx.fillStyle='#fff1df';
+  ctx.beginPath();
+  ctx.ellipse(
+   0,-ry*.38,
+   rx*.60,ry*.18,
+   0,0,Math.PI*2
+  );
+  ctx.fill();
+ }
+
+ ctx.restore();
+
+ $('fusionStatus').textContent=
+  '실시간 입술 합성 중 · '+shape;
+}
+
+async function frame(token){
+ if(!running||token!==generation)return;
+
+ try{
+  if(video.readyState>=2){
+   processing=true;
+   try{
+    await mesh.send({image:video});
+   }finally{
+    processing=false;
+   }
+  }
+ }catch(e){
+  running=false;
+  $('fusionStatus').textContent=
+   '합성 오류: '+e.message;
+  return;
+ }
+
+ if(running&&token===generation){
+  requestAnimationFrame(()=>frame(token));
+ }
+}
+
+$('fusionStart').onclick=async()=>{
+ if(running||processing)return;
+
+ if(!video.srcObject){
+  $('fusionStatus').textContent=
+   '카메라를 먼저 켜주세요.';
+  return;
+ }
+
+ if(typeof FaceMesh==='undefined'){
+  $('fusionStatus').textContent=
+   'AI 얼굴 모델 연결 실패';
+  return;
+ }
+
+ $('faceStop')?.click();
+
+ running=true;
+ const token=++generation;
+
+ $('fusionStatus').textContent=
+  'AI 합성 모델 준비 중...';
+
+ try{
+  if(!mesh){
+   mesh=new FaceMesh({
+    locateFile:file=>
+    'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/'+file
+   });
+
+   mesh.setOptions({
+    maxNumFaces:1,
+    refineLandmarks:false,
+    minDetectionConfidence:.5,
+    minTrackingConfidence:.5
+   });
+
+   mesh.onResults(render);
+  }
+
+  frame(token);
+
+ }catch(e){
+  running=false;
+  $('fusionStatus').textContent=
+   '실행 실패: '+e.message;
+ }
+};
+
+$('fusionStop').onclick=()=>{
+ running=false;
+ generation++;
+
+ ctx.clearRect(
+  0,0,overlay.width,overlay.height
+ );
+
+ $('fusionStatus').textContent=
+  '입술 합성 종료';
+};
+
+})();
+</script>
+
 </body>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
 
