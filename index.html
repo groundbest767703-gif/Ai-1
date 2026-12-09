@@ -435,4 +435,211 @@ $('clear').onclick=()=>{
 };
 </script>
 </body>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
+
+<script>
+(()=>{
+const video=document.getElementById('video');
+const camera=video.parentElement;
+
+const canvas=document.createElement('canvas');
+canvas.style.cssText=`
+ position:absolute;
+ top:0;
+ left:0;
+ width:100%;
+ height:100%;
+ pointer-events:none;
+`;
+camera.appendChild(canvas);
+
+const ctx=canvas.getContext('2d');
+
+const panel=document.createElement('div');
+panel.className='panel';
+panel.innerHTML=`
+ <strong>V4 AI 얼굴 및 입술 추적</strong>
+ <p id="faceStatus">AI 얼굴 추적 대기 중</p>
+ <button id="faceStart">AI 얼굴 추적 시작</button>
+ <button id="faceStop">얼굴 추적 종료</button>
+ <p id="mouthStatus">입술 움직임 대기 중</p>
+ <label>
+ <input type="checkbox" id="showMesh" checked>
+ 얼굴 분석 좌표 표시
+ </label>
+`;
+camera.after(panel);
+
+const faceStatus=document.getElementById('faceStatus');
+const mouthStatus=document.getElementById('mouthStatus');
+
+let mesh;
+let running=false;
+let generation=0;
+let processing=false;
+
+const lips=[
+ 61,146,91,181,84,17,314,405,321,375,
+ 291,409,270,269,267,0,37,39,40,185,61
+];
+
+function drawResults(results){
+ if(!running)return;
+
+ const w=video.videoWidth;
+ const h=video.videoHeight;
+ if(!w||!h)return;
+
+ const cw=video.clientWidth;
+ const ch=video.clientHeight;
+ canvas.width=cw;
+ canvas.height=ch;
+
+ const scale=Math.min(cw/w,ch/h);
+ const ox=(cw-w*scale)/2;
+ const oy=(ch-h*scale)/2;
+
+ ctx.clearRect(0,0,cw,ch);
+
+ const faces=results.multiFaceLandmarks;
+
+ if(!faces||!faces.length){
+  faceStatus.textContent='얼굴을 찾는 중...';
+  mouthStatus.textContent='카메라를 얼굴에 맞춰주세요';
+  return;
+ }
+
+ const points=faces[0];
+
+ faceStatus.textContent=
+  'AI 얼굴 추적 정상 · '+points.length+'개 좌표';
+
+ function xy(p){
+  return {
+   x:ox+p.x*w*scale,
+   y:oy+p.y*h*scale
+  };
+ }
+
+ if(document.getElementById('showMesh').checked){
+  ctx.fillStyle='#39ff88';
+  for(const p of points){
+   const q=xy(p);
+   ctx.beginPath();
+   ctx.arc(q.x,q.y,1.3,0,Math.PI*2);
+   ctx.fill();
+  }
+ }
+
+ ctx.strokeStyle='#ffdc38';
+ ctx.lineWidth=2.5;
+ ctx.beginPath();
+
+ lips.forEach((index,i)=>{
+  const p=xy(points[index]);
+  if(i===0)ctx.moveTo(p.x,p.y);
+  else ctx.lineTo(p.x,p.y);
+ });
+
+ ctx.closePath();
+ ctx.stroke();
+
+ const upper=xy(points[13]);
+ const lower=xy(points[14]);
+ const left=xy(points[61]);
+ const right=xy(points[291]);
+
+ const opening=Math.hypot(
+  upper.x-lower.x,
+  upper.y-lower.y
+ );
+
+ const width=Math.hypot(
+  left.x-right.x,
+  left.y-right.y
+ );
+
+ const ratio=opening/Math.max(width,1);
+
+ mouthStatus.textContent=
+  '입술 움직임: '+
+  (ratio>0.08?'입 벌림':'입 닫힘')+
+  ' / 개방 비율 '+Math.round(ratio*100)+'%';
+}
+
+async function frame(token){
+ if(!running||token!==generation)return;
+
+ try{
+  if(video.readyState>=2){
+   processing=true;
+   try{
+    await mesh.send({image:video});
+   }finally{
+    processing=false;
+   }
+  }
+ }catch(e){
+  running=false;
+  faceStatus.textContent='AI 분석 오류: '+e.message;
+  return;
+ }
+
+ if(running&&token===generation){
+  requestAnimationFrame(()=>frame(token));
+ }
+}
+
+document.getElementById('faceStart').onclick=async()=>{
+ if(running||processing)return;
+
+ if(!video.srcObject){
+  faceStatus.textContent='카메라를 먼저 켜주세요';
+  return;
+ }
+
+ if(typeof FaceMesh==='undefined'){
+  faceStatus.textContent='AI 모델 연결 실패';
+  return;
+ }
+
+ running=true;
+ const token=++generation;
+ faceStatus.textContent='AI 모델 불러오는 중...';
+
+ try{
+  if(!mesh){
+   mesh=new FaceMesh({
+    locateFile:file=>
+    'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/'+file
+   });
+
+   mesh.setOptions({
+    maxNumFaces:1,
+    refineLandmarks:false,
+    minDetectionConfidence:0.5,
+    minTrackingConfidence:0.5
+   });
+
+   mesh.onResults(drawResults);
+  }
+
+  frame(token);
+
+ }catch(e){
+  running=false;
+  faceStatus.textContent='실행 실패: '+e.message;
+ }
+};
+
+document.getElementById('faceStop').onclick=()=>{
+ running=false;
+ generation++;
+ ctx.clearRect(0,0,canvas.width,canvas.height);
+ faceStatus.textContent='AI 얼굴 추적 종료';
+ mouthStatus.textContent='입술 움직임 대기 중';
+};
+})();
+</script>
+
 </html>
