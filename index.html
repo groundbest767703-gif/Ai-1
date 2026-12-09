@@ -999,6 +999,368 @@ $('fusionStop').onclick=()=>{
 })();
 </script>
 
+<script>
+(()=>{
+const $=id=>document.getElementById(id);
+const video=$('video');
+const camera=video.parentElement;
+
+document.title='AI Visual Interpreter V7';
+document.querySelector('h1').textContent=
+ 'AI Visual Interpreter V7';
+
+const style=document.createElement('style');
+style.textContent=`
+ html,body{
+  width:100%;
+  max-width:100%;
+  overflow-x:hidden;
+ }
+ main,.panel,.camera{
+  min-width:0;
+  max-width:100%;
+ }
+ .subtitles{
+  z-index:20;
+  width:100%;
+  max-width:100%;
+  max-height:40%;
+  overflow:auto;
+  padding:8px;
+ }
+ #originalSubtitle{
+  font-size:14px;
+  overflow-wrap:anywhere;
+ }
+ #translatedSubtitle{
+  font-size:clamp(16px,4.5vw,22px);
+  overflow-wrap:anywhere;
+ }
+ video{
+  object-fit:contain;
+ }
+`;
+document.head.appendChild(style);
+
+const canvas=document.createElement('canvas');
+canvas.style.cssText=`
+ position:absolute;
+ inset:0;
+ width:100%;
+ height:100%;
+ pointer-events:none;
+ z-index:10;
+`;
+camera.appendChild(canvas);
+
+const ctx=canvas.getContext('2d');
+
+const patch=document.createElement('canvas');
+const pc=patch.getContext('2d');
+
+const panel=document.createElement('div');
+panel.className='panel';
+
+panel.innerHTML=`
+<strong>V7 실제 입술 영상 변환</strong>
+<p id="naturalStatus">영상 변환 대기 중</p>
+
+<button id="naturalStart">
+ 실제 입술 변환 시작
+</button>
+
+<button id="naturalStop">
+ 변환 종료
+</button>
+
+<label>입술 움직임 강도
+<input id="naturalPower" type="range"
+ min="0" max="100" value="50">
+</label>
+
+<label>원본 영상 혼합 비율
+<input id="naturalBlend" type="range"
+ min="20" max="100" value="90">
+</label>
+
+<p id="naturalShape">발음 대기 중</p>
+
+<small>
+실제 입술 픽셀을 변형하는 실험입니다.
+새로운 치아나 혀를 생성하지는 않습니다.
+</small>
+`;
+
+camera.after(panel);
+
+let mesh=null;
+let running=false;
+let processing=false;
+let generation=0;
+
+let smoothX=1;
+let smoothY=1;
+
+const shapes={
+ A:[.95,1.75],
+ I:[1.18,.65],
+ U:[.75,1.15],
+ E:[1.12,1.30],
+ O:[.78,1.65],
+ M:[1,.65]
+};
+
+function render(results){
+ if(!running)return;
+
+ const w=video.videoWidth;
+ const h=video.videoHeight;
+ const cw=video.clientWidth;
+ const ch=video.clientHeight;
+
+ if(!w||!h||!cw||!ch)return;
+
+ if(canvas.width!==cw||
+    canvas.height!==ch){
+  canvas.width=cw;
+  canvas.height=ch;
+ }
+
+ ctx.clearRect(0,0,cw,ch);
+
+ const face=results.multiFaceLandmarks?.[0];
+
+ if(!face){
+  $('naturalStatus').textContent=
+   '얼굴을 찾는 중...';
+  return;
+ }
+
+ const scale=Math.min(cw/w,ch/h);
+ const ox=(cw-w*scale)/2;
+ const oy=(ch-h*scale)/2;
+
+ const ids=[
+  61,146,91,181,84,17,314,405,
+  321,375,291,409,270,269,267,
+  0,37,39,40,185
+ ];
+
+ const xs=ids.map(i=>face[i].x*w);
+ const ys=ids.map(i=>face[i].y*h);
+
+ const minX=Math.min(...xs);
+ const maxX=Math.max(...xs);
+ const minY=Math.min(...ys);
+ const maxY=Math.max(...ys);
+
+ const mw=maxX-minX;
+ const mh=maxY-minY;
+
+ if(mw<5||mh<2)return;
+
+ const cx=(minX+maxX)/2;
+ const cy=(minY+maxY)/2;
+
+ const shapeText=
+  $('phoneme')?.textContent||'M';
+
+ const shape=shapeText.trim().slice(-1);
+
+ const state=$('lipState')?.textContent||'';
+
+ const moving=
+  state.includes('생성 중')||
+  state.includes('연동');
+
+ const target=moving?
+  (shapes[shape]||[1,1]):[1,1];
+
+ const power=
+  Number($('naturalPower').value)/100;
+
+ const tx=1+(target[0]-1)*power;
+ const ty=1+(target[1]-1)*power;
+
+ smoothX+=(tx-smoothX)*.22;
+ smoothY+=(ty-smoothY)*.22;
+
+ if(!moving&&
+    Math.abs(smoothX-1)<.02&&
+    Math.abs(smoothY-1)<.02){
+  $('naturalStatus').textContent=
+   '얼굴 추적 정상 · 번역 음성 대기';
+  $('naturalShape').textContent=
+   '원본 입술 유지';
+  return;
+ }
+
+ const sw=Math.max(12,mw*1.7);
+ const sh=Math.max(mw*.8,mh*2.5);
+
+ const sx=cx-sw/2;
+ const sy=cy-sh/2;
+
+ if(sx<0||sy<0||
+    sx+sw>w||sy+sh>h)return;
+
+ const pw=Math.max(1,Math.round(sw));
+ const ph=Math.max(1,Math.round(sh));
+
+ if(patch.width!==pw||
+    patch.height!==ph){
+  patch.width=pw;
+  patch.height=ph;
+ }
+
+ pc.clearRect(0,0,pw,ph);
+
+ pc.drawImage(
+  video,sx,sy,sw,sh,
+  0,0,pw,ph
+ );
+
+ const dx=ox+cx*scale;
+ const dy=oy+cy*scale;
+ const dw=sw*scale;
+ const dh=sh*scale;
+
+ const blend=
+  Number($('naturalBlend').value)/100;
+
+ ctx.save();
+
+ ctx.beginPath();
+ ctx.ellipse(
+  dx,dy,dw*.48,dh*.48,
+  0,0,Math.PI*2
+ );
+ ctx.clip();
+
+ ctx.globalAlpha=blend;
+
+ ctx.drawImage(
+  patch,
+  dx-dw*smoothX/2,
+  dy-dh*smoothY/2,
+  dw*smoothX,
+  dh*smoothY
+ );
+
+ ctx.restore();
+
+ $('naturalStatus').textContent=
+  '실제 입술 영상 변환 중';
+
+ $('naturalShape').textContent=
+  '현재 입 모양: '+shape;
+}
+
+async function frame(token){
+ if(!running||token!==generation)return;
+
+ try{
+  if(video.readyState>=2){
+   processing=true;
+   try{
+    await mesh.send({image:video});
+   }finally{
+    processing=false;
+   }
+  }
+ }catch(e){
+  running=false;
+  ctx.clearRect(
+   0,0,canvas.width,canvas.height
+  );
+  $('naturalStatus').textContent=
+   '영상 변환 오류: '+e.message;
+  return;
+ }
+
+ if(running&&token===generation){
+  requestAnimationFrame(()=>frame(token));
+ }
+}
+
+$('naturalStart').onclick=()=>{
+ if(running||processing)return;
+
+ if(!video.srcObject){
+  $('naturalStatus').textContent=
+   '카메라를 먼저 켜주세요.';
+  return;
+ }
+
+ if(typeof FaceMesh==='undefined'){
+  $('naturalStatus').textContent=
+   '얼굴 분석 모델 연결 실패';
+  return;
+ }
+
+ $('faceStop')?.click();
+ $('fusionStop')?.click();
+
+ running=true;
+ smoothX=1;
+ smoothY=1;
+
+ const token=++generation;
+
+ $('naturalStatus').textContent=
+  '영상 변환 모델 준비 중...';
+
+ try{
+  if(!mesh){
+   mesh=new FaceMesh({
+    locateFile:file=>
+    'https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/'+file
+   });
+
+   mesh.setOptions({
+    maxNumFaces:1,
+    refineLandmarks:false,
+    minDetectionConfidence:.5,
+    minTrackingConfidence:.5
+   });
+
+   mesh.onResults(render);
+  }
+
+  frame(token);
+
+ }catch(e){
+  running=false;
+  $('naturalStatus').textContent=
+   '실행 실패: '+e.message;
+ }
+};
+
+$('naturalStop').onclick=()=>{
+ running=false;
+ generation++;
+
+ ctx.clearRect(
+  0,0,canvas.width,canvas.height
+ );
+
+ $('naturalStatus').textContent=
+  '실제 입술 변환 종료';
+
+ $('naturalShape').textContent=
+  '원본 영상';
+};
+
+['faceStart','fusionStart',
+ 'switchCamera','camera'].forEach(id=>{
+ $(id)?.addEventListener('click',()=>{
+  if(running)$('naturalStop').click();
+ },true);
+});
+
+})();
+</script>
+
 </body>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
 
