@@ -1360,7 +1360,35 @@ $('naturalStop').onclick=()=>{
 
 })();
 </script>
+<script>
+(()=>{
+ const media = navigator.mediaDevices;
+ const original = media.getUserMedia.bind(media);
 
+ media.getUserMedia = function(options){
+  if(options && options.video){
+   options = {
+    ...options,
+    audio:false
+   };
+  }
+  return original(options);
+ };
+
+ document.title = 'AI Visual Interpreter V7.2';
+
+ const h = document.querySelector('h1');
+ if(h){
+  h.textContent = 'AI Visual Interpreter V7.2';
+ }
+
+ const p = document.createElement('p');
+ p.textContent = 'V7.2 마이크 충돌 방지 적용';
+ p.style.color = '#22c55e';
+ p.style.textAlign = 'center';
+ if(h) h.after(p);
+})();
+</script>
 </body>
 <script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh@0.4.1633559619/face_mesh.js"></script>
 
