@@ -634,7 +634,7 @@ if(window.speechSynthesis){
   let offsets=[];
   let anchorIndex=0;
   let anchorTime=0;
-  let msPerChar=155;
+  let msPerChar=175;
   let lastBoundary=null;
   let lastShape=null;
 
@@ -662,7 +662,7 @@ if(window.speechSynthesis){
     offset+=char.length;
     return index;
    });
-   msPerChar=155/(Number(utterance.rate)||1);
+   msPerChar=175/(Number(utterance.rate)||1);
    anchorTime=performance.now();
 
    $('lipState').textContent=
