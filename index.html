@@ -628,39 +628,81 @@ if(window.speechSynthesis){
  const originalSpeak=synth.speak.bind(synth);
 
  synth.speak=function(utterance){
-  let localTimer=null;
-  let token=0;
+  let token=null;
+  let running=false;
+  let shapes=[];
+  let offsets=[];
+  let anchorIndex=0;
+  let anchorTime=0;
+  let msPerChar=155;
+  let lastBoundary=null;
+  let lastShape=null;
+
+  function show(index){
+   const shape=shapes[index]||'M';
+   if(shape===lastShape)return;
+   lastShape=shape;
+   draw(shape);
+  }
+
+  function update(){
+   if(!running||token!==animationId)return;
+   const elapsed=Math.max(0,performance.now()-anchorTime);
+   show(anchorIndex+Math.floor(elapsed/msPerChar));
+  }
 
   utterance.addEventListener('start',()=>{
    stopAnimation();
    token=animationId;
-
-   const sequence=getShapes(utterance.text);
-   let i=0;
+   running=true;
+   shapes=getShapes(utterance.text);
+   let offset=0;
+   offsets=Array.from(utterance.text,char=>{
+    const index=offset;
+    offset+=char.length;
+    return index;
+   });
+   msPerChar=155/(Number(utterance.rate)||1);
+   anchorTime=performance.now();
 
    $('lipState').textContent=
     '번역 음성 연동 시뮬레이션';
+   show(0);
+   timer=setInterval(update,40);
+  },{once:true});
 
-   localTimer=setInterval(()=>{
-    if(token!==animationId){
-     clearInterval(localTimer);
-     return;
+  utterance.addEventListener('boundary',event=>{
+   if(!running||token!==animationId)return;
+   if(event.name!=='word'||!Number.isInteger(event.charIndex)||
+      event.charIndex<0||event.charIndex>=utterance.text.length)return;
+
+   let index=offsets.findIndex(offset=>offset>event.charIndex);
+   index=index<0?offsets.length-1:index-1;
+   if(index<0||index<anchorIndex||
+      (lastBoundary&&index<=lastBoundary.index))return;
+   const now=performance.now();
+   if(lastBoundary&&Number.isFinite(event.elapsedTime)&&
+      Number.isFinite(lastBoundary.elapsed)){
+    const measured=(event.elapsedTime-lastBoundary.elapsed)*1000/
+     (index-lastBoundary.index);
+    if(measured>=55&&measured<=420){
+     msPerChar=msPerChar*.55+measured*.45;
     }
-    draw(sequence[
-     Math.min(i++,sequence.length-1)
-    ]);
-   },170);
+   }
+   lastBoundary={index,elapsed:event.elapsedTime};
+   anchorIndex=index;
+   anchorTime=now;
+   show(index);
   });
 
   function finish(){
-   clearInterval(localTimer);
-   if(token===animationId){
-    stopAnimation();
-   }
+   if(!running)return;
+   running=false;
+   if(token===animationId)stopAnimation();
   }
 
-  utterance.addEventListener('end',finish);
-  utterance.addEventListener('error',finish);
+  utterance.addEventListener('end',finish,{once:true});
+  utterance.addEventListener('error',finish,{once:true});
 
   originalSpeak(utterance);
  };
